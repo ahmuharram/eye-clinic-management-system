@@ -1,0 +1,13 @@
+PyQt6>=6.6
+SQLAlchemy>=2.0
+psycopg2-binary>=2.9
+bcrypt>=4.0
+python-dotenv>=1.0
+reportlab>=4.0
+reportlab
+arabic-reshaper
+python-bidi
+openpyxl
+# development
+pytest>=8.0
+openpyxl

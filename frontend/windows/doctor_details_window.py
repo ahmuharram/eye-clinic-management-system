@@ -1,0 +1,1048 @@
+from PyQt6.QtWidgets import (
+    QWidget,
+    QLabel,
+    QVBoxLayout,
+    QHBoxLayout,
+    QGridLayout,
+    QLineEdit,
+    QPushButton,
+    QMessageBox,
+    QComboBox,
+    QFormLayout,
+    QGroupBox,
+    QTabWidget,
+    QSpinBox,
+    QCheckBox,
+    QTimeEdit,
+    QDateEdit,
+    QTableWidget,
+    QTableWidgetItem,
+    QHeaderView,
+    QAbstractItemView
+)
+from PyQt6.QtCore import Qt, QTime, QDate
+
+from backend.database.db import SessionLocal
+
+from backend.security.authorization import can
+
+from frontend.widgets.theme import (
+    PRIMARY,
+    PRIMARY_SOFT,
+    TEXT,
+    MUTED,
+    BORDER,
+    SURFACE,
+    BACKGROUND,
+    TABLE_QSS,
+    light_palette
+)
+
+from backend.services.doctor_service import (
+    get_doctor_by_code,
+    update_doctor
+)
+
+from backend.services.schedule_service import (
+    get_doctor_schedule,
+    save_doctor_schedule,
+    get_doctor_time_off,
+    add_doctor_time_off,
+    delete_doctor_time_off
+)
+
+
+WINDOW_QSS = f"""
+QWidget#doctor_window {{
+    background: {BACKGROUND};
+}}
+
+QLabel {{
+    background: transparent;
+    border: none;
+    color: {TEXT};
+}}
+
+QLabel#page_title {{
+    font-size: 20px;
+    font-weight: 700;
+}}
+
+QLabel#col_header {{
+    color: {MUTED};
+    font-size: 12px;
+    font-weight: 600;
+}}
+
+QLabel#hint {{
+    color: {MUTED};
+}}
+
+QTabWidget::pane {{
+    background: {SURFACE};
+    border: 1px solid {BORDER};
+    border-radius: 10px;
+    top: -1px;
+}}
+
+QTabBar::tab {{
+    background: transparent;
+    color: {MUTED};
+    padding: 9px 20px;
+    border: none;
+    border-bottom: 2px solid transparent;
+    font-weight: 600;
+}}
+
+QTabBar::tab:selected {{
+    color: {PRIMARY};
+    border-bottom: 2px solid {PRIMARY};
+}}
+
+QTabBar::tab:hover:!selected {{
+    color: {TEXT};
+}}
+
+QWidget#tab_page {{
+    background: {SURFACE};
+}}
+
+QGroupBox {{
+    background: {SURFACE};
+    color: {TEXT};
+    border: 1px solid {BORDER};
+    border-radius: 10px;
+    margin-top: 16px;
+    padding: 16px 10px 10px 10px;
+    font-weight: 600;
+}}
+
+QGroupBox::title {{
+    subcontrol-origin: margin;
+    left: 12px;
+    padding: 0px 6px;
+    color: {TEXT};
+    background: {SURFACE};
+}}
+
+QCheckBox {{
+    background: transparent;
+    color: {TEXT};
+    spacing: 6px;
+}}
+
+QCheckBox::indicator {{
+    width: 18px;
+    height: 18px;
+    border: 1.5px solid {MUTED};
+    border-radius: 5px;
+    background: {SURFACE};
+}}
+
+QCheckBox::indicator:hover {{
+    border-color: {PRIMARY};
+}}
+
+QCheckBox::indicator:checked {{
+    background: {PRIMARY};
+    border-color: {PRIMARY};
+}}
+
+QCheckBox::indicator:disabled {{
+    background: {BACKGROUND};
+    border-color: {BORDER};
+}}
+""" + TABLE_QSS
+
+
+WEEKDAYS = [
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday"
+]
+
+
+class DoctorDetailsWindow(QWidget):
+
+    def __init__(
+            self,
+            doctor,
+            refresh_callback=None
+    ):
+
+        super().__init__()
+
+        self.setObjectName("doctor_window")
+        self.setAttribute(
+            Qt.WidgetAttribute.WA_StyledBackground,
+            True
+        )
+        self.setPalette(light_palette())
+        self.setStyleSheet(WINDOW_QSS)
+
+        # What the logged-in user may do in this window
+        self.can_edit = can("doctors.edit")
+        self.can_change_status = can("doctors.deactivate")
+        self.can_schedule = can("schedules.edit")
+
+        self.doctor = doctor
+        self.doctor_id = doctor.id
+        self.refresh_callback = refresh_callback
+
+        self.setWindowTitle(
+            f"Doctor - "
+            f"{doctor.first_name} "
+            f"{doctor.last_name}"
+        )
+
+        self.resize(820, 640)
+
+        main_layout = QVBoxLayout(self)
+
+        title = QLabel(
+            f"Dr. {doctor.first_name} {doctor.last_name}"
+        )
+
+        title.setObjectName(
+            "page_title"
+        )
+
+        main_layout.addWidget(title)
+
+        tabs = QTabWidget()
+
+        # Kept so other pages can open a specific tab
+        self.tabs = tabs
+
+        tabs.addTab(
+            self.build_information_tab(),
+            "Information"
+        )
+
+        tabs.addTab(
+            self.build_schedule_tab(),
+            "Schedule"
+        )
+
+        tabs.addTab(
+            self.build_time_off_tab(),
+            "Time Off"
+        )
+
+        main_layout.addWidget(tabs)
+
+        self.load_schedule()
+        self.load_time_off()
+
+    # ======================================================
+    # TAB 1: INFORMATION
+    # ======================================================
+
+    def build_information_tab(self):
+
+        doctor = self.doctor
+
+        tab = QWidget()
+        tab.setObjectName("tab_page")
+
+        layout = QVBoxLayout(tab)
+
+        information_group = QGroupBox(
+            "Doctor Information"
+        )
+
+        form = QFormLayout()
+
+        # Doctor Code (generated by the system, never editable)
+        self.code_input = QLineEdit(
+            doctor.doctor_code
+        )
+
+        self.code_input.setReadOnly(
+            True
+        )
+
+        form.addRow(
+            "Doctor Code",
+            self.code_input
+        )
+
+        self.first_name_input = QLineEdit(
+            doctor.first_name
+        )
+
+        form.addRow(
+            "First Name *",
+            self.first_name_input
+        )
+
+        self.last_name_input = QLineEdit(
+            doctor.last_name
+        )
+
+        form.addRow(
+            "Last Name *",
+            self.last_name_input
+        )
+
+        self.specialty_input = QLineEdit(
+            doctor.specialty or ""
+        )
+
+        form.addRow(
+            "Specialty",
+            self.specialty_input
+        )
+
+        self.phone_input = QLineEdit(
+            doctor.phone or ""
+        )
+
+        form.addRow(
+            "Phone",
+            self.phone_input
+        )
+
+        self.email_input = QLineEdit(
+            doctor.email or ""
+        )
+
+        form.addRow(
+            "Email",
+            self.email_input
+        )
+
+        self.status_combo = QComboBox()
+
+        self.status_combo.addItems(
+            [
+                "Active",
+                "Inactive"
+            ]
+        )
+
+        if doctor.active:
+
+            self.status_combo.setCurrentText(
+                "Active"
+            )
+
+        else:
+
+            self.status_combo.setCurrentText(
+                "Inactive"
+            )
+
+        form.addRow(
+            "Status",
+            self.status_combo
+        )
+
+        if not self.can_edit:
+
+            for field in (
+                self.first_name_input,
+                self.last_name_input,
+                self.specialty_input,
+                self.phone_input,
+                self.email_input
+            ):
+
+                field.setReadOnly(True)
+
+        if not (self.can_edit and self.can_change_status):
+
+            self.status_combo.setEnabled(False)
+
+        information_group.setLayout(
+            form
+        )
+
+        layout.addWidget(
+            information_group
+        )
+
+        button_layout = QHBoxLayout()
+
+        self.save_button = QPushButton(
+            "Save Changes"
+        )
+
+        self.cancel_button = QPushButton(
+            "Cancel"
+        )
+
+        self.save_button.clicked.connect(
+            self.save_changes
+        )
+
+        self.cancel_button.clicked.connect(
+            self.close
+        )
+
+        if not self.can_edit:
+
+            self.save_button.setVisible(False)
+
+            self.cancel_button.setText("Close")
+
+        button_layout.addWidget(
+            self.save_button
+        )
+
+        button_layout.addWidget(
+            self.cancel_button
+        )
+
+        layout.addLayout(
+            button_layout
+        )
+
+        layout.addStretch()
+
+        # Keyboard navigation
+
+        self.first_name_input.returnPressed.connect(
+            self.last_name_input.setFocus
+        )
+
+        self.last_name_input.returnPressed.connect(
+            self.specialty_input.setFocus
+        )
+
+        self.specialty_input.returnPressed.connect(
+            self.phone_input.setFocus
+        )
+
+        self.phone_input.returnPressed.connect(
+            self.email_input.setFocus
+        )
+
+        self.email_input.returnPressed.connect(
+            self.save_changes
+        )
+
+        return tab
+
+    def save_changes(self):
+
+        first_name = (
+            self.first_name_input
+            .text()
+            .strip()
+        )
+
+        last_name = (
+            self.last_name_input
+            .text()
+            .strip()
+        )
+
+        if not first_name:
+
+            QMessageBox.warning(
+                self,
+                "Invalid Information",
+                "First name is required."
+            )
+
+            self.first_name_input.setFocus()
+
+            return
+
+        if not last_name:
+
+            QMessageBox.warning(
+                self,
+                "Invalid Information",
+                "Last name is required."
+            )
+
+            self.last_name_input.setFocus()
+
+            return
+
+        db = SessionLocal()
+
+        try:
+
+            doctor = get_doctor_by_code(
+                db,
+                self.doctor.doctor_code
+            )
+
+            if not doctor:
+
+                raise Exception(
+                    "Doctor not found."
+                )
+
+            updated_doctor = update_doctor(
+                db=db,
+                doctor=doctor,
+                first_name=first_name,
+                last_name=last_name,
+                specialty=self.specialty_input.text().strip(),
+                phone=self.phone_input.text().strip(),
+                email=self.email_input.text().strip(),
+                active=self.status_combo.currentText() == "Active"
+            )
+
+            self.doctor = updated_doctor
+
+            QMessageBox.information(
+                self,
+                "Success",
+                "Doctor updated successfully."
+            )
+
+            if self.refresh_callback:
+
+                self.refresh_callback()
+
+            self.close()
+
+        except Exception as e:
+
+            db.rollback()
+
+            QMessageBox.critical(
+                self,
+                "Error",
+                str(e)
+            )
+
+        finally:
+
+            db.close()
+
+    # ======================================================
+    # TAB 2: SCHEDULE
+    # ======================================================
+
+    def build_schedule_tab(self):
+
+        tab = QWidget()
+        tab.setObjectName("tab_page")
+
+        layout = QVBoxLayout(tab)
+
+        # ---------- Slot length ----------
+
+        slot_row = QHBoxLayout()
+
+        slot_row.addWidget(
+            QLabel("Appointment length (slot):")
+        )
+
+        self.slot_spin = QSpinBox()
+        self.slot_spin.setRange(5, 240)
+        self.slot_spin.setSingleStep(5)
+        self.slot_spin.setSuffix(" min")
+
+        slot_row.addWidget(self.slot_spin)
+
+        slot_row.addStretch()
+
+        layout.addLayout(slot_row)
+
+        # ---------- Weekly hours ----------
+
+        group = QGroupBox("Weekly working hours")
+
+        grid = QGridLayout(group)
+
+        headers = [
+            "Day",
+            "Working",
+            "From",
+            "To",
+            "Break",
+            "Break from",
+            "Break to"
+        ]
+
+        for column, text in enumerate(headers):
+
+            header_label = QLabel(text)
+            header_label.setObjectName("col_header")
+
+            grid.addWidget(header_label, 0, column)
+
+        self.day_rows = {}
+
+        for weekday, name in enumerate(WEEKDAYS):
+
+            row = weekday + 1
+
+            working = QCheckBox()
+
+            start = QTimeEdit(QTime(9, 0))
+            end = QTimeEdit(QTime(17, 0))
+
+            has_break = QCheckBox()
+
+            break_start = QTimeEdit(QTime(13, 0))
+            break_end = QTimeEdit(QTime(14, 0))
+
+            for edit in (start, end, break_start, break_end):
+
+                edit.setDisplayFormat("HH:mm")
+
+            grid.addWidget(QLabel(name), row, 0)
+            grid.addWidget(working, row, 1)
+            grid.addWidget(start, row, 2)
+            grid.addWidget(end, row, 3)
+            grid.addWidget(has_break, row, 4)
+            grid.addWidget(break_start, row, 5)
+            grid.addWidget(break_end, row, 6)
+
+            self.day_rows[weekday] = {
+                "working": working,
+                "start": start,
+                "end": end,
+                "has_break": has_break,
+                "break_start": break_start,
+                "break_end": break_end
+            }
+
+            working.toggled.connect(
+                lambda _checked, d=weekday:
+                self.update_day_enabled(d)
+            )
+
+            has_break.toggled.connect(
+                lambda _checked, d=weekday:
+                self.update_day_enabled(d)
+            )
+
+            self.update_day_enabled(weekday)
+
+        layout.addWidget(group)
+
+        copy_button = QPushButton(
+            "Copy Monday's hours to the other working days"
+        )
+
+        copy_button.clicked.connect(
+            self.copy_monday_to_working_days
+        )
+
+        layout.addWidget(copy_button)
+
+        save_button = QPushButton("Save Schedule")
+
+        save_button.clicked.connect(
+            self.save_schedule
+        )
+
+        layout.addWidget(save_button)
+
+        if not self.can_schedule:
+
+            self.slot_spin.setEnabled(False)
+
+            copy_button.setVisible(False)
+
+            save_button.setVisible(False)
+
+        layout.addStretch()
+
+        return tab
+
+    def copy_monday_to_working_days(self):
+
+        source = self.day_rows[0]
+
+        for weekday, widgets in self.day_rows.items():
+
+            if weekday == 0 or not widgets["working"].isChecked():
+                continue
+
+            widgets["start"].setTime(source["start"].time())
+            widgets["end"].setTime(source["end"].time())
+
+            widgets["has_break"].setChecked(
+                source["has_break"].isChecked()
+            )
+
+            widgets["break_start"].setTime(
+                source["break_start"].time()
+            )
+
+            widgets["break_end"].setTime(
+                source["break_end"].time()
+            )
+
+            self.update_day_enabled(weekday)
+
+    def update_day_enabled(self, weekday):
+
+        row = self.day_rows[weekday]
+
+        editable = self.can_schedule
+
+        working = row["working"].isChecked()
+
+        has_break = row["has_break"].isChecked()
+
+        row["working"].setEnabled(editable)
+
+        row["start"].setEnabled(editable and working)
+        row["end"].setEnabled(editable and working)
+        row["has_break"].setEnabled(editable and working)
+
+        row["break_start"].setEnabled(
+            editable and working and has_break
+        )
+
+        row["break_end"].setEnabled(
+            editable and working and has_break
+        )
+
+    @staticmethod
+    def to_qtime(value):
+
+        return QTime(value.hour, value.minute)
+
+    def load_schedule(self):
+
+        slot_minutes = getattr(
+            self.doctor,
+            "slot_minutes",
+            None
+        ) or 30
+
+        self.slot_spin.setValue(slot_minutes)
+
+        db = SessionLocal()
+
+        try:
+
+            schedule = get_doctor_schedule(
+                db,
+                self.doctor_id
+            )
+
+            for weekday, widgets in self.day_rows.items():
+
+                row = schedule.get(weekday)
+
+                if row is None:
+
+                    widgets["working"].setChecked(False)
+
+                    continue
+
+                widgets["working"].setChecked(
+                    bool(row.is_working)
+                )
+
+                widgets["start"].setTime(
+                    self.to_qtime(row.start_time)
+                )
+
+                widgets["end"].setTime(
+                    self.to_qtime(row.end_time)
+                )
+
+                if row.break_start and row.break_end:
+
+                    widgets["has_break"].setChecked(True)
+
+                    widgets["break_start"].setTime(
+                        self.to_qtime(row.break_start)
+                    )
+
+                    widgets["break_end"].setTime(
+                        self.to_qtime(row.break_end)
+                    )
+
+                else:
+
+                    widgets["has_break"].setChecked(False)
+
+                self.update_day_enabled(weekday)
+
+        finally:
+
+            db.close()
+
+    def save_schedule(self):
+
+        days = []
+
+        for weekday, widgets in self.day_rows.items():
+
+            if not widgets["working"].isChecked():
+                continue
+
+            has_break = widgets["has_break"].isChecked()
+
+            days.append(
+                {
+                    "weekday": weekday,
+                    "is_working": True,
+                    "start_time": widgets["start"].time().toPyTime(),
+                    "end_time": widgets["end"].time().toPyTime(),
+                    "break_start": (
+                        widgets["break_start"].time().toPyTime()
+                        if has_break else None
+                    ),
+                    "break_end": (
+                        widgets["break_end"].time().toPyTime()
+                        if has_break else None
+                    )
+                }
+            )
+
+        db = SessionLocal()
+
+        try:
+
+            save_doctor_schedule(
+                db=db,
+                doctor_id=self.doctor_id,
+                slot_minutes=self.slot_spin.value(),
+                days=days
+            )
+
+            QMessageBox.information(
+                self,
+                "Success",
+                "Schedule saved."
+            )
+
+        except Exception as e:
+
+            db.rollback()
+
+            QMessageBox.critical(
+                self,
+                "Error",
+                str(e)
+            )
+
+        finally:
+
+            db.close()
+
+    # ======================================================
+    # TAB 3: TIME OFF
+    # ======================================================
+
+    def build_time_off_tab(self):
+
+        tab = QWidget()
+        tab.setObjectName("tab_page")
+
+        layout = QVBoxLayout(tab)
+
+        group = QGroupBox("Add time off")
+
+        row = QHBoxLayout(group)
+
+        row.addWidget(QLabel("From"))
+
+        self.off_from = QDateEdit(QDate.currentDate())
+        self.off_from.setCalendarPopup(True)
+        self.off_from.setDisplayFormat("dd/MM/yyyy")
+        row.addWidget(self.off_from)
+
+        row.addWidget(QLabel("To"))
+
+        self.off_to = QDateEdit(QDate.currentDate())
+        self.off_to.setCalendarPopup(True)
+        self.off_to.setDisplayFormat("dd/MM/yyyy")
+        row.addWidget(self.off_to)
+
+        self.off_reason = QLineEdit()
+        self.off_reason.setPlaceholderText(
+            "Reason (optional)"
+        )
+        row.addWidget(self.off_reason, 1)
+
+        add_button = QPushButton("Add")
+        add_button.clicked.connect(self.add_time_off)
+        row.addWidget(add_button)
+
+        group.setVisible(self.can_schedule)
+
+        layout.addWidget(group)
+
+        self.off_table = QTableWidget()
+
+        self.off_table.setColumnCount(3)
+
+        self.off_table.setHorizontalHeaderLabels(
+            ["From", "To", "Reason"]
+        )
+
+        self.off_table.setEditTriggers(
+            QAbstractItemView.EditTrigger.NoEditTriggers
+        )
+
+        self.off_table.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectRows
+        )
+
+        self.off_table.setSelectionMode(
+            QAbstractItemView.SelectionMode.SingleSelection
+        )
+
+        self.off_table.setAlternatingRowColors(True)
+        self.off_table.setShowGrid(False)
+        self.off_table.verticalHeader().setVisible(False)
+        self.off_table.verticalHeader().setDefaultSectionSize(38)
+
+        header = self.off_table.horizontalHeader()
+
+        header.setSectionResizeMode(
+            QHeaderView.ResizeMode.ResizeToContents
+        )
+
+        header.setSectionResizeMode(
+            2,
+            QHeaderView.ResizeMode.Stretch
+        )
+
+        layout.addWidget(self.off_table, 1)
+
+        delete_button = QPushButton("Delete Selected")
+        delete_button.clicked.connect(self.delete_time_off)
+        delete_button.setVisible(self.can_schedule)
+        layout.addWidget(delete_button)
+
+        return tab
+
+    def load_time_off(self):
+
+        db = SessionLocal()
+
+        try:
+
+            entries = get_doctor_time_off(
+                db,
+                self.doctor_id
+            )
+
+            self.off_table.setRowCount(len(entries))
+
+            for row, entry in enumerate(entries):
+
+                from_item = QTableWidgetItem(
+                    entry.start_date.strftime("%d/%m/%Y")
+                )
+
+                from_item.setData(
+                    Qt.ItemDataRole.UserRole,
+                    entry.id
+                )
+
+                self.off_table.setItem(row, 0, from_item)
+
+                self.off_table.setItem(
+                    row,
+                    1,
+                    QTableWidgetItem(
+                        entry.end_date.strftime("%d/%m/%Y")
+                    )
+                )
+
+                self.off_table.setItem(
+                    row,
+                    2,
+                    QTableWidgetItem(entry.reason or "")
+                )
+
+        finally:
+
+            db.close()
+
+    def add_time_off(self):
+
+        db = SessionLocal()
+
+        try:
+
+            add_doctor_time_off(
+                db=db,
+                doctor_id=self.doctor_id,
+                start_date=self.off_from.date().toPyDate(),
+                end_date=self.off_to.date().toPyDate(),
+                reason=self.off_reason.text()
+            )
+
+            self.off_reason.clear()
+
+            self.load_time_off()
+
+        except Exception as e:
+
+            db.rollback()
+
+            QMessageBox.critical(
+                self,
+                "Error",
+                str(e)
+            )
+
+        finally:
+
+            db.close()
+
+    def delete_time_off(self):
+
+        row = self.off_table.currentRow()
+
+        if row < 0:
+
+            QMessageBox.warning(
+                self,
+                "Nothing Selected",
+                "Please select a time off entry first."
+            )
+
+            return
+
+        answer = QMessageBox.question(
+            self,
+            "Delete Time Off",
+            "Delete the selected time off entry?"
+        )
+
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        time_off_id = self.off_table.item(row, 0).data(
+            Qt.ItemDataRole.UserRole
+        )
+
+        db = SessionLocal()
+
+        try:
+
+            delete_doctor_time_off(
+                db=db,
+                time_off_id=time_off_id
+            )
+
+            self.load_time_off()
+
+        except Exception as e:
+
+            db.rollback()
+
+            QMessageBox.critical(
+                self,
+                "Error",
+                str(e)
+            )
+
+        finally:
+
+            db.close()

@@ -1,0 +1,28 @@
+# A throw-away PostgreSQL for trying the project, bound to this computer only.
+#
+#   copy .env.example backend\.env      (then set DB_PASSWORD in it)
+#   docker compose --env-file backend/.env up -d
+#
+# It reads the same DB_USER / DB_NAME / DB_PASSWORD as the program, so the
+# program connects with no further setup. There is no default password in
+# this file on purpose.
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-eyeclinic}
+      POSTGRES_DB: ${DB_NAME:-eyeclinic_demo}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in backend/.env and start with --env-file backend/.env}
+    ports:
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
+    volumes:
+      - eyeclinic_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-eyeclinic} -d ${DB_NAME:-eyeclinic_demo}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  eyeclinic_pgdata:
